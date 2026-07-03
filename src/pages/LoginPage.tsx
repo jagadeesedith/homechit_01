@@ -18,7 +18,7 @@ export function LoginPage() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/', { replace: true });
+      navigate('/chits', { replace: true });
     }
   }, [isAuthenticated, navigate]);
 

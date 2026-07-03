@@ -1,7 +1,11 @@
-import { Routes, Route } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { ChitFundProvider } from '@/context/ChitFundContext';
+import { useChitFund } from '@/context/ChitFundContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { AppLayout } from '@/components/AppLayout';
 import { LoginPage } from '@/pages/LoginPage';
+import { ChitSelectionPage } from '@/pages/ChitSelectionPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { MonthlySummaryPage } from '@/pages/MonthlySummaryPage';
 import { MemberHistoryPage } from '@/pages/MemberHistoryPage';
@@ -14,81 +18,127 @@ import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { MaturityPage } from '@/pages/MaturityPage';
 import { Toaster } from '@/components/ui/sonner';
 
+function ChitRoute({ children }: { children: React.ReactNode }) {
+  const { chitId } = useParams<{ chitId: string }>();
+  const { setCurrentChit } = useChitFund();
+
+  useEffect(() => {
+    if (chitId) {
+      setCurrentChit(chitId);
+    }
+  }, [chitId, setCurrentChit]);
+
+  useEffect(() => {
+    return () => {
+      setCurrentChit(null);
+    };
+  }, [setCurrentChit]);
+
+  return <AppLayout>{children}</AppLayout>;
+}
+
 export default function App() {
   return (
     <ChitFundProvider>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/download" element={<DownloadCenterPage />} />
+        <Route path="/" element={<Navigate to="/chits" replace />} />
         <Route
-          path="/"
+          path="/chits"
           element={
             <ProtectedRoute>
-              <DashboardPage />
+              <ChitSelectionPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="/monthly-summary"
+          path="/chit/:chitId/dashboard"
           element={
             <ProtectedRoute>
-              <MonthlySummaryPage />
+              <ChitRoute>
+                <DashboardPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/member-history"
+          path="/chit/:chitId/monthly-summary"
           element={
             <ProtectedRoute>
-              <MemberHistoryPage />
+              <ChitRoute>
+                <MonthlySummaryPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/distribution"
+          path="/chit/:chitId/member-history"
           element={
             <ProtectedRoute>
-              <DistributionPage />
+              <ChitRoute>
+                <MemberHistoryPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/members"
+          path="/chit/:chitId/distribution"
           element={
             <ProtectedRoute>
-              <MemberListPage />
+              <ChitRoute>
+                <DistributionPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/settings"
+          path="/chit/:chitId/members"
           element={
             <ProtectedRoute>
-              <SettingsPage />
+              <ChitRoute>
+                <MemberListPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/overdue"
+          path="/chit/:chitId/settings"
           element={
             <ProtectedRoute>
-              <OverduePage />
+              <ChitRoute>
+                <SettingsPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/analytics"
+          path="/chit/:chitId/overdue"
           element={
             <ProtectedRoute>
-              <AnalyticsPage />
+              <ChitRoute>
+                <OverduePage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />
         <Route
-          path="/maturity"
+          path="/chit/:chitId/analytics"
           element={
             <ProtectedRoute>
-              <MaturityPage />
+              <ChitRoute>
+                <AnalyticsPage />
+              </ChitRoute>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/chit/:chitId/maturity"
+          element={
+            <ProtectedRoute>
+              <ChitRoute>
+                <MaturityPage />
+              </ChitRoute>
             </ProtectedRoute>
           }
         />

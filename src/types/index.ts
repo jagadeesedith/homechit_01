@@ -37,6 +37,15 @@ export interface Distribution {
   givenAt: string;
 }
 
+export interface Chit {
+  id: string;
+  name: string;
+  createdDate: string;
+  memberCount: number;
+  totalCollected: number;
+  ownerId: string;
+}
+
 export interface Settings {
   firstMonthAmount: number;
   monthlyAmount: number;

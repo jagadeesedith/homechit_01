@@ -1,83 +1,50 @@
 import {
   doc,
-  setDoc
+  setDoc,
+  collection,
 } from 'firebase/firestore';
 
 import {
   db,
-  auth
+  auth,
 } from './lib/firebase';
 
 export async function setupFirestore() {
-
-  const user =
-    auth.currentUser;
+  const user = auth.currentUser;
 
   if (!user) {
-
-    alert(
-      'Login first'
-    );
-
+    alert('Login first');
     return;
   }
 
-  const userRef = doc(
-    db,
-    'users',
-    user.uid
-  );
+  const chitRef = doc(collection(db, 'users', user.uid, 'chits'));
+  const chitId = chitRef.id;
 
-  /* USER */
-
-  await setDoc(userRef, {
-
-    name:
-      user.displayName ||
-
-      'User',
-
-    email:
-      user.email,
-
-    createdAt:
-      new Date()
-        .toISOString(),
-
-    plan: 'free',
+  // Create chit document
+  await setDoc(chitRef, {
+    id: chitId,
+    name: 'Chit 2025',
+    createdDate: new Date().toISOString(),
+    memberCount: 60,
+    totalCollected: 0,
+    ownerId: user.uid,
   });
 
-  /* SETTINGS */
-
-  const settingsRef = doc(
-    db,
-    'users',
-    user.uid,
-    'settings',
-    'chit'
-  );
-
+  // Settings
+  const settingsRef = doc(db, 'users', user.uid, 'chits', chitId, 'settings', 'chit');
   await setDoc(settingsRef, {
-
     firstMonthAmount: 2000,
-
     monthlyAmount: 500,
-
     interestRate: 2,
-
     durationMonths: 36,
-
     totalMembers: 60,
-
     startMonth: 4,
-
     startYear: 2026,
   });
 
-  /* SAMPLE MEMBER */
-
+  // Sample member
   await setDoc(
-    doc(db, 'users', user.uid, 'members', '1'),
+    doc(db, 'users', user.uid, 'chits', chitId, 'members', '1'),
     {
       name: 'Sample Member',
       phone: '9876543210',
@@ -86,10 +53,8 @@ export async function setupFirestore() {
       active: true,
       notes: '',
     },
-    { merge: true }
+    { merge: true },
   );
 
-  alert(
-    'Firestore setup complete'
-  );
+  alert(`Firestore setup complete. Chit ID: ${chitId}`);
 }

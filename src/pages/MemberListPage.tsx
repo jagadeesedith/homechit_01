@@ -148,9 +148,14 @@ export function MemberListPage() {
         });
       }
 
+      const chitId = state.currentChitId;
+      if (!chitId) {
+        toast.error("No chit fund selected");
+        return;
+      }
       const batch = writeBatch(db);
       for (const m of importedMembers) {
-        batch.set(doc(db, "users", user.uid, "members", m.id), m, { merge: true });
+        batch.set(doc(db, "users", user.uid, "chits", chitId, "members", m.id), m, { merge: true });
       }
       await batch.commit();
 

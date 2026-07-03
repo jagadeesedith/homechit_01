@@ -16,75 +16,91 @@ import {
   AlertTriangle,
   BarChart3,
   Trophy,
+  ArrowLeft,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { useChitFund } from '@/context/ChitFundContext';
 
-const navItems = [
-  {
-    path: '/',
-    label: 'Dashboard',
-    icon: LayoutDashboard
-  },
-  {
-    path: '/monthly-summary',
-    label: 'Monthly Summary',
-    icon: CalendarRange
-  },
-  {
-    path: '/overdue',
-    label: 'Overdue Report',
-    icon: AlertTriangle
-  },
-  {
-    path: '/distribution',
-    label: 'Distribution',
-    icon: HandCoins
-  },
-  {
-    path: '/member-history',
-    label: 'Member History',
-    icon: History
-  },
-  {
-    path: '/members',
-    label: 'Member List',
-    icon: Users
-  },
-  {
-    path: '/analytics',
-    label: 'Analytics',
-    icon: BarChart3
-  },
-  {
-    path: '/maturity',
-    label: 'Maturity',
-    icon: Trophy
-  },
-  {
-    path: '/settings',
-    label: 'Settings',
-    icon: Settings
-  },
-  {
-    path: '/download',
-    label: 'Download Center',
-    icon: Coins
-  },
+
+const navItemConfigs = [
+  { path: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { path: 'monthly-summary', label: 'Monthly Summary', icon: CalendarRange },
+  { path: 'overdue', label: 'Overdue Report', icon: AlertTriangle },
+  { path: 'distribution', label: 'Distribution', icon: HandCoins },
+  { path: 'member-history', label: 'Member History', icon: History },
+  { path: 'members', label: 'Member List', icon: Users },
+  { path: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { path: 'maturity', label: 'Maturity', icon: Trophy },
+  { path: 'settings', label: 'Settings', icon: Settings },
 ];
 
+function NavList({ close }: { close?: () => void }) {
+  const location = useLocation();
+  const { state } = useChitFund();
+  const chitId = state.currentChitId;
+
+  if (!chitId) {
+    return (
+      <div className="flex items-center justify-center py-8 text-sm text-white/40">
+        No chit fund selected
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* Back to Chits */}
+      <Link
+        to="/chits"
+        onClick={close}
+        className="group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white/70 hover:bg-white/10 hover:text-white transition-all duration-300 mb-2"
+      >
+        <ArrowLeft className="w-5 h-5" />
+        <span>All Chits</span>
+      </Link>
+
+      <div className="border-t border-white/10 pt-2">
+        {navItemConfigs.map((item) => {
+          const fullPath = `/chit/${chitId}/${item.path}`;
+          const isActive = location.pathname === fullPath || location.pathname.startsWith(fullPath + "/");
+          const Icon = item.icon;
+
+          return (
+            <Link
+              key={item.path}
+              to={fullPath}
+              onClick={close}
+              className={`
+                group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-300
+                ${isActive
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg scale-[1.02]'
+                  : 'text-white/70 hover:bg-white/10 hover:text-white hover:scale-[1.01] hover:shadow-md'
+                }
+              `}
+            >
+              {isActive && (
+                <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-white rounded-r-full" />
+              )}
+              <Icon className={`w-5 h-5 transition-transform duration-300 group-hover:scale-110 ${isActive ? 'text-white' : 'text-white/70'}`} />
+              <span className="transition-all duration-300">{item.label}</span>
+              <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-blue-600/20 to-indigo-600/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+            </Link>
+          );
+        })}
+      </div>
+    </>
+  );
+}
 
 export function Sidebar() {
-  const location = useLocation();
-  const { logout , user} = useAuth();
+  const { logout, user } = useAuth();
+  const { state } = useChitFund();
   const [isOpen, setIsOpen] = useState(false);
 
-  const name =
-    user?.displayName ||
-    "Adiministrator";
+  const name = user?.displayName || "Adiministrator";
+  const email = user?.email || "No Email";
 
-  const email =
-    user?.email ||
-    "No Email";
+  const chitName = state.chits.find((c) => c.id === state.currentChitId)?.name ?? "Chit Fund Manager";
 
   return (
     <>
@@ -118,48 +134,33 @@ export function Sidebar() {
             <div className="w-10 h-10 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-xl flex items-center justify-center shadow-lg">
               <Coins className="w-5 h-5 text-white" />
             </div>
-            <span className="text-lg font-semibold text-white">
-              Chit Fund Manager
-            </span>
+            <div className="flex-1 min-w-0">
+              <span className="text-lg font-semibold text-white truncate block">
+                {chitName}
+              </span>
+            </div>
           </div>
         </div>
 
         {/* Navigation */}
         <nav className="flex-1 p-4 space-y-2">
-          {navItems.map((item) => {
-            const isActive = location.pathname === item.path;
-            const Icon = item.icon;
-
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={`
-                  group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-300
-                  ${isActive
-                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg scale-[1.02]'
-                    : 'text-white/70 hover:bg-white/10 hover:text-white hover:scale-[1.01] hover:shadow-md'
-                  }
-                `}
-              >
-                {/* Active indicator */}
-                {isActive && (
-                  <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-white rounded-r-full" />
-                )}
-                
-                <Icon className={`w-5 h-5 transition-transform duration-300 group-hover:scale-110 ${isActive ? 'text-white' : 'text-white/70'}`} />
-                
-                <span className="transition-all duration-300">{item.label}</span>
-                
-                {/* Hover effect */}
-                <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-blue-600/20 to-indigo-600/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-              </Link>
-            );
-          })}
+          <NavList />
         </nav>
 
+        {/* Bottom Links */}
+        <div className="p-4 space-y-2 border-t border-white/10">
+          <Link
+            to="/download"
+            className="group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white/70 hover:bg-white/10 hover:text-white transition-all duration-300"
+          >
+            <Coins className="w-5 h-5" />
+            <span>Download Center</span>
+            <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-blue-600/20 to-indigo-600/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+          </Link>
+        </div>
+
         {/* Logout Section */}
-        <div className="p-4 border-t border-white/10">
+        <div className="p-4">
           <button
             onClick={logout}
             className="group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white/70 hover:bg-red-500/20 hover:text-red-300 hover:scale-[1.02] transition-all duration-300 w-full overflow-hidden"
@@ -167,7 +168,6 @@ export function Sidebar() {
             <LogOut className="w-5 h-5 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-12" />
             <span>Logout</span>
             
-            {/* Hover gradient */}
             <div className="absolute inset-0 bg-gradient-to-r from-red-500/10 to-rose-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           </button>
         </div>
@@ -184,38 +184,28 @@ export function Sidebar() {
 
           </div>
 
-          <span className="text-sm font-semibold text-white">
-            Chit Fund Manager
+          <span className="text-sm font-semibold text-white truncate max-w-[180px]">
+            {chitName}
           </span>
 
         </div>
 
         {/* Hamburger Button */}
         <button
-          onClick={() =>
-            setIsOpen(!isOpen)
-          }
+          onClick={() => setIsOpen(!isOpen)}
           className="text-white"
         >
-
-          {isOpen
-            ? <X className="w-6 h-6" />
-            : <Menu className="w-6 h-6" />}
-
+          {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
         </button>
 
       </div>
 
       {/* Overlay */}
       {isOpen && (
-
         <div
           className="lg:hidden fixed inset-0 bg-black/50 z-40"
-          onClick={() =>
-            setIsOpen(false)
-          }
+          onClick={() => setIsOpen(false)}
         />
-
       )}
 
       {/* Mobile Sidebar */}
@@ -260,49 +250,32 @@ export function Sidebar() {
             <div className="w-10 h-10 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-xl flex items-center justify-center shadow-lg">
               <Coins className="w-5 h-5 text-white" />
             </div>
-            <span className="text-lg font-semibold text-white">
-              Chit Fund Manager
+            <span className="text-lg font-semibold text-white truncate">
+              {chitName}
             </span>
           </div>
         </div>
 
         {/* Navigation */}
         <nav className="flex-1 p-4 space-y-2">
-          {navItems.map((item) => {
-            const isActive = location.pathname === item.path;
-            const Icon = item.icon;
-
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                onClick={() => setIsOpen(false)}
-                className={`
-                  group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-300
-                  ${isActive
-                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg scale-[1.02]'
-                    : 'text-white/70 hover:bg-white/10 hover:text-white hover:scale-[1.01] hover:shadow-md'
-                  }
-                `}
-              >
-                {/* Active indicator */}
-                {isActive && (
-                  <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-white rounded-r-full" />
-                )}
-                
-                <Icon className={`w-5 h-5 transition-transform duration-300 group-hover:scale-110 ${isActive ? 'text-white' : 'text-white/70'}`} />
-                
-                <span className="transition-all duration-300">{item.label}</span>
-                
-                {/* Hover effect */}
-                <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-blue-600/20 to-indigo-600/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-              </Link>
-            );
-          })}
+          <NavList close={() => setIsOpen(false)} />
         </nav>
 
+        {/* Bottom Links */}
+        <div className="p-4 space-y-2 border-t border-white/10">
+          <Link
+            to="/download"
+            onClick={() => setIsOpen(false)}
+            className="group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white/70 hover:bg-white/10 hover:text-white transition-all duration-300"
+          >
+            <Coins className="w-5 h-5" />
+            <span>Download Center</span>
+            <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-blue-600/20 to-indigo-600/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+          </Link>
+        </div>
+
         {/* Logout Section */}
-        <div className="p-4 border-t border-white/10">
+        <div className="p-4">
           <button
             onClick={logout}
             className="group relative flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-white/70 hover:bg-red-500/20 hover:text-red-300 hover:scale-[1.02] transition-all duration-300 w-full overflow-hidden"
@@ -310,7 +283,6 @@ export function Sidebar() {
             <LogOut className="w-5 h-5 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-12" />
             <span>Logout</span>
             
-            {/* Hover gradient */}
             <div className="absolute inset-0 bg-gradient-to-r from-red-500/10 to-rose-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           </button>
         </div>

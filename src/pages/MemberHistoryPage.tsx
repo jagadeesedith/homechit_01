@@ -103,9 +103,15 @@ export function MemberHistoryPage() {
 
     setImporting(true);
     try {
+      const chitId = state.currentChitId;
+      if (!chitId) {
+        toast.error("No chit fund selected");
+        return;
+      }
       const report = await importPaymentHistoryFiles(
         files,
         user.uid,
+        chitId,
         state.members,
       );
       await reloadFromFirestore();

@@ -142,6 +142,7 @@ async function fetchExistingDocs(
 export async function importPaymentHistoryFiles(
   files: File[],
   userId: string,
+  chitId: string,
   members: Member[],
 ): Promise<ImportReport> {
   const report = emptyReport();
@@ -189,7 +190,7 @@ export async function importPaymentHistoryFiles(
         const givenMoney = num(row["given amount"]);
 
         parsedRows.push({ memberId, month, year, payment, givenMoney });
-        paymentRefs.push(doc(db, "users", userId, "payments", id));
+        paymentRefs.push(doc(db, "users", userId, "chits", chitId, "payments", id));
 
         if (givenMoney > 0) {
           const distKey = `${year}-${month}-${memberId}`;
@@ -198,7 +199,7 @@ export async function importPaymentHistoryFiles(
             const distId = distributionDocId(memberId, month, year);
             distIdToKey.set(distId, distKey);
             distributionRefs.push(
-              doc(db, "users", userId, "distributions", distId),
+              doc(db, "users", userId, "chits", chitId, "distributions", distId),
             );
           }
         }
@@ -219,7 +220,7 @@ export async function importPaymentHistoryFiles(
   // Phase 3: process rows using pre-fetched data (no more sequential getDoc)
   for (const { memberId, month, year, payment, givenMoney } of parsedRows) {
     const paymentId = paymentDocId(memberId, month, year);
-    const paymentRef = doc(db, "users", userId, "payments", paymentId);
+    const paymentRef = doc(db, "users", userId, "chits", chitId, "payments", paymentId);
     const existingPaymentData = existingPayments.get(paymentId);
 
     if (existingPaymentData) {
@@ -248,7 +249,7 @@ export async function importPaymentHistoryFiles(
         report.distributionSkipped += 1;
       } else if (distKey) {
         distributionOps.push({
-          ref: doc(db, "users", userId, "distributions", distId),
+          ref: doc(db, "users", userId, "chits", chitId, "distributions", distId),
           data: {
             id: distId,
             memberId,

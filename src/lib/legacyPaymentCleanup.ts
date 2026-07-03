@@ -23,8 +23,9 @@ function periodKey(p: MonthlyPayment): string {
 
 export async function consolidateLegacyPaymentDocs(
   userId: string,
+  chitId: string,
 ): Promise<LegacyCleanupReport> {
-  const snap = await getDocs(collection(db, "users", userId, "payments"));
+  const snap = await getDocs(collection(db, "users", userId, "chits", chitId, "payments"));
   const byPeriod = new Map<string, { docIds: string[]; payments: MonthlyPayment[] }>();
 
   for (const docSnap of snap.docs) {
@@ -69,7 +70,7 @@ export async function consolidateLegacyPaymentDocs(
   for (let i = 0; i < toDelete.length; i += BATCH_LIMIT) {
     const batch = writeBatch(db);
     for (const docId of toDelete.slice(i, i + BATCH_LIMIT)) {
-      batch.delete(doc(db, "users", userId, "payments", docId));
+      batch.delete(doc(db, "users", userId, "chits", chitId, "payments", docId));
     }
     await batch.commit();
   }

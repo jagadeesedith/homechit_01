@@ -72,9 +72,10 @@ function generateOtp() {
 
 async function deleteAllInSubcollection(
   userId: string,
+  chitId: string,
   collectionName: string,
 ): Promise<number> {
-  const colRef = collection(db, 'users', userId, collectionName);
+  const colRef = collection(db, 'users', userId, 'chits', chitId, collectionName);
   let totalDeleted = 0;
 
   while (true) {
@@ -150,7 +151,12 @@ export function SettingsPage() {
 
     setCleaningLegacy(true);
     try {
-      const report = await consolidateLegacyPaymentDocs(user.uid);
+      const chitId = state.currentChitId;
+      if (!chitId) {
+        toast.error("No chit fund selected");
+        return;
+      }
+      const report = await consolidateLegacyPaymentDocs(user.uid, chitId);
       await reloadFromFirestore();
       toast.success(
         `Consolidation complete. Kept: ${report.keptCount} periods, Deleted: ${report.deletedCount} duplicate doc(s)`,
@@ -309,10 +315,16 @@ export function SettingsPage() {
     try {
       const userId = user.uid;
 
-      const deletedMembers = await deleteAllInSubcollection(userId, 'members');
-      const deletedPayments = await deleteAllInSubcollection(userId, 'payments');
+      const chitId = state.currentChitId;
+      if (!chitId) {
+        toast.error("No chit fund selected");
+        return;
+      }
+      const deletedMembers = await deleteAllInSubcollection(userId, chitId, 'members');
+      const deletedPayments = await deleteAllInSubcollection(userId, chitId, 'payments');
       const deletedDistributions = await deleteAllInSubcollection(
         userId,
+        chitId,
         'distributions',
       );
 

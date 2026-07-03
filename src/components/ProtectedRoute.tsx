@@ -2,8 +2,6 @@ import { Navigate } from 'react-router-dom';
 
 import { useAuth } from '@/hooks/useAuth';
 
-import { AppLayout } from './AppLayout';
-
 import type { ReactNode } from 'react';
 
 interface ProtectedRouteProps {
@@ -40,9 +38,5 @@ export function ProtectedRoute({
     );
   }
 
-  return (
-    <AppLayout>
-      {children}
-    </AppLayout>
-  );
+  return <>{children}</>;
 }

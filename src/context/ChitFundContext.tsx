@@ -4,6 +4,7 @@ import {
   useEffect,
   useReducer,
   useRef,
+  useCallback,
   type ReactNode,
 } from "react";
 import { onAuthStateChanged } from "firebase/auth";
@@ -13,10 +14,11 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  deleteDoc,
   writeBatch,
 } from "firebase/firestore";
 
-import type { Distribution, Member, MonthlyPayment, Settings } from "@/types";
+import type { Chit, Distribution, Member, MonthlyPayment, Settings } from "@/types";
 import { distributionDocId, paymentDocId } from "@/lib/financialIds";
 import {
   dedupePaymentsByMember,
@@ -31,7 +33,22 @@ import {
 } from "@/lib/paymentMath";
 import { db, auth } from "@/lib/firebase";
 
+const membersCol = (userId: string, chitId: string) =>
+  collection(db, "users", userId, "chits", chitId, "members");
+const paymentsCol = (userId: string, chitId: string) =>
+  collection(db, "users", userId, "chits", chitId, "payments");
+const distributionsCol = (userId: string, chitId: string) =>
+  collection(db, "users", userId, "chits", chitId, "distributions");
+const settingsDoc = (userId: string, chitId: string) =>
+  doc(db, "users", userId, "chits", chitId, "settings", "chit");
+const chitDoc = (userId: string, chitId: string) =>
+  doc(db, "users", userId, "chits", chitId);
+const chitsCol = (userId: string) =>
+  collection(db, "users", userId, "chits");
+
 interface State {
+  chits: Chit[];
+  currentChitId: string | null;
   members: Member[];
   payments: MonthlyPayment[];
   distributions: Distribution[];
@@ -54,7 +71,11 @@ type Action =
   | { type: "DELETE_DISTRIBUTION"; payload: string }
   | { type: "MARK_ALL_PAID"; payload: MonthlyPayment[] }
   | { type: "DELETE_PAYMENT"; payload: string }
-  | { type: "UPDATE_SETTINGS"; payload: Settings };
+  | { type: "UPDATE_SETTINGS"; payload: Settings }
+  | { type: "LOAD_CHITS"; payload: Chit[] }
+  | { type: "SET_CURRENT_CHIT"; payload: string | null }
+  | { type: "ADD_CHIT"; payload: Chit }
+  | { type: "REMOVE_CHIT"; payload: string };
 
 const defaultSettings: Settings = {
   firstMonthAmount: 2000,
@@ -93,10 +114,7 @@ function reducer(state: State, action: Action): State {
       return action.payload;
 
     case "SET_STATE":
-      return {
-        ...state,
-        ...action.payload,
-      };
+      return { ...state, ...action.payload };
 
     case "SET_SELECTED_MONTH_YEAR":
       return {
@@ -113,55 +131,52 @@ function reducer(state: State, action: Action): State {
     }
 
     case "DELETE_MEMBER": {
-      const updated = state.members.filter((m) => m.id !== action.payload);
-      return { ...state, members: updated };
+      return { ...state, members: state.members.filter((m) => m.id !== action.payload) };
     }
 
     case "RECORD_PAYMENT": {
-      const newPayments = upsertPayments(state.payments, [
-        action.payload.payment,
-      ]);
-      const updatedMembers = state.members.map((m) =>
-        m.id === action.payload.updatedMember.id
-          ? action.payload.updatedMember
-          : m,
-      );
-      return { ...state, payments: newPayments, members: updatedMembers };
+      return {
+        ...state,
+        payments: upsertPayments(state.payments, [action.payload.payment]),
+        members: state.members.map((m) =>
+          m.id === action.payload.updatedMember.id ? action.payload.updatedMember : m,
+        ),
+      };
     }
 
     case "ADD_DISTRIBUTION": {
-      const exists = state.distributions.some(
-        (d) => d.id === action.payload.id,
-      );
-      const newDistributions = exists
-        ? state.distributions.map((d) =>
-            d.id === action.payload.id ? action.payload : d,
-          )
-        : [...state.distributions, action.payload];
-      return { ...state, distributions: newDistributions };
+      const exists = state.distributions.some((d) => d.id === action.payload.id);
+      return {
+        ...state,
+        distributions: exists
+          ? state.distributions.map((d) => (d.id === action.payload.id ? action.payload : d))
+          : [...state.distributions, action.payload],
+      };
     }
 
-    case "DELETE_DISTRIBUTION": {
-      const newDistributions = state.distributions.filter(
-        (d) => d.id !== action.payload,
-      );
-      return { ...state, distributions: newDistributions };
-    }
+    case "DELETE_DISTRIBUTION":
+      return { ...state, distributions: state.distributions.filter((d) => d.id !== action.payload) };
 
-    case "DELETE_PAYMENT": {
-      const payments = state.payments.filter(
-        (p) => p.id !== action.payload,
-      );
-      return { ...state, payments };
-    }
-    case "UPDATE_SETTINGS": {
+    case "DELETE_PAYMENT":
+      return { ...state, payments: state.payments.filter((p) => p.id !== action.payload) };
+
+    case "UPDATE_SETTINGS":
       return { ...state, settings: action.payload };
-    }
 
-    case "MARK_ALL_PAID": {
-      const updatedPayments = upsertPayments(state.payments, action.payload);
-      return { ...state, payments: updatedPayments };
-    }
+    case "MARK_ALL_PAID":
+      return { ...state, payments: upsertPayments(state.payments, action.payload) };
+
+    case "LOAD_CHITS":
+      return { ...state, chits: action.payload };
+
+    case "SET_CURRENT_CHIT":
+      return { ...state, currentChitId: action.payload };
+
+    case "ADD_CHIT":
+      return { ...state, chits: [...state.chits, action.payload] };
+
+    case "REMOVE_CHIT":
+      return { ...state, chits: state.chits.filter((c) => c.id !== action.payload) };
 
     default:
       return state;
@@ -183,9 +198,7 @@ interface ContextValue {
     | undefined
   >;
   setSelectedMonthYear: (month: number, year: number) => void;
-  addMember: (
-    member: Omit<Member, "id" | "joinDate" | "balance">,
-  ) => Promise<void>;
+  addMember: (member: Omit<Member, "id" | "joinDate" | "balance">) => Promise<void>;
   updateMember: (member: Member) => Promise<void>;
   deleteMember: (id: string) => Promise<void>;
   recordPayment: (
@@ -218,29 +231,29 @@ interface ContextValue {
   getPaidCountForMonth: (month: number, year: number) => number;
   getPendingCountForMonth: (month: number, year: number) => number;
   getCarryForwardBalance: (month: number, year: number) => number;
-  getRemainingDistributionForMonth: (
-    month: number,
-    year: number,
-  ) => number;
+  getRemainingDistributionForMonth: (month: number, year: number) => number;
   hasMemberPaid: (memberId: string, month: number, year: number) => boolean;
-  hasMemberDistribution: (
-    memberId: string,
-    month: number,
-    year: number,
-  ) => boolean;
+  hasMemberDistribution: (memberId: string, month: number, year: number) => boolean;
   getContributionAmount: (month: number, year: number) => number;
   applyContributionToAllMembersForMonth: (
     month: number,
     year: number,
     contribution: number,
   ) => Promise<void>;
-}
 
+  loadChits: () => Promise<void>;
+  setCurrentChit: (chitId: string | null) => void;
+  createChit: (name: string, settings: Settings) => Promise<string>;
+  deleteChit: (chitId: string) => Promise<void>;
+  getChitSummary: (chitId: string) => Promise<{ memberCount: number; totalCollected: number }>;
+}
 
 const ChitFundContext = createContext<ContextValue | null>(null);
 
 export function ChitFundProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, {
+    chits: [],
+    currentChitId: null,
     members: [],
     payments: [],
     distributions: [],
@@ -265,10 +278,9 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
   };
 
   const getMonthPayments = (month: number, year: number) => {
-    const monthPayments = state.payments.filter(
-      (p) => p.month === month && p.year === year,
+    return dedupePaymentsByMember(
+      state.payments.filter((p) => p.month === month && p.year === year),
     );
-    return dedupePaymentsByMember(monthPayments);
   };
 
   const getTotalCollectedForMonth = (month: number, year: number) => {
@@ -292,17 +304,16 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
   const getCarryForwardBalance = (month: number, year: number): number => {
     const prevMonth = month === 1 ? 12 : month - 1;
     const prevYear = month === 1 ? year - 1 : year;
-
     const prevMonthHasPayments = state.payments.some(
       (p) => p.month === prevMonth && p.year === prevYear,
     );
     if (!prevMonthHasPayments) return 0;
-
-    const prevCollected = getTotalCollectedForMonth(prevMonth, prevYear);
-    const prevDistributed = getTotalDistributedForMonth(prevMonth, prevYear);
-    const prevCarry = getCarryForwardBalance(prevMonth, prevYear);
-
-    return Math.max(0, prevCarry + prevCollected - prevDistributed);
+    return Math.max(
+      0,
+      getCarryForwardBalance(prevMonth, prevYear)
+        + getTotalCollectedForMonth(prevMonth, prevYear)
+        - getTotalDistributedForMonth(prevMonth, prevYear),
+    );
   };
 
   const getRemainingDistributionForMonth = (month: number, year: number) => {
@@ -317,14 +328,9 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     return getPaidMemberIds(state.payments, month, year).has(memberId);
   };
 
-  const hasMemberDistribution = (
-    memberId: string,
-    month: number,
-    year: number,
-  ) => {
+  const hasMemberDistribution = (memberId: string, month: number, year: number) => {
     return state.distributions.some(
-      (d) =>
-        d.memberId === memberId && d.month === month && d.year === year,
+      (d) => d.memberId === memberId && d.month === month && d.year === year,
     );
   };
 
@@ -332,88 +338,43 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     return getMonthAmount(month, year, state.settings);
   };
 
-  const applyContributionToAllMembersForMonth = async (
-    month: number,
-    year: number,
-    contribution: number,
-  ) => {
+  const chitId = state.currentChitId;
+
+  const loadChits = useCallback(async () => {
     const user = auth.currentUser;
     if (!user) return;
 
-    const safeContribution = Math.max(0, contribution);
+    const snapshot = await getDocs(chitsCol(user.uid));
+    const chits: Chit[] = snapshot.docs.map((d) => ({
+      id: d.id,
+      name: d.data().name ?? "",
+      createdDate: d.data().createdDate ?? "",
+      memberCount: d.data().memberCount ?? 0,
+      totalCollected: d.data().totalCollected ?? 0,
+      ownerId: d.data().ownerId ?? user.uid,
+    }));
+    dispatch({ type: "LOAD_CHITS", payload: chits });
+  }, []);
 
-    const paymentsById = new Map(
-      state.payments.map((p) => [p.id, p]),
-    );
+  const setCurrentChit = useCallback((id: string | null) => {
+    dispatch({ type: "SET_CURRENT_CHIT", payload: id });
+  }, []);
 
-    const buildUpdatedPayment = (memberId: string): MonthlyPayment => {
-      const paymentId = paymentDocId(memberId, month, year);
-      const existing = paymentsById.get(paymentId);
-
-      const base: MonthlyPayment = existing
-        ? existing
-        : {
-            id: paymentId,
-            memberId,
-            month,
-            year,
-            previousBalance: 0,
-            contribution: safeContribution,
-            principalPaid: 0,
-            interest: 0,
-            totalPaid: safeContribution,
-            newBalance: 0,
-            givenMoney: 0,
-            paidAt: new Date().toISOString(),
-          };
-
-      return {
-        ...base,
-        contribution: safeContribution,
-        totalPaid:
-          safeContribution + (base.principalPaid ?? 0) + (base.interest ?? 0),
-      };
-    };
-
-    const memberPayments: MonthlyPayment[] = [...state.members].map((m) =>
-      buildUpdatedPayment(m.id),
-    );
-
-    for (let i = 0; i < memberPayments.length; i += 450) {
-      const batch = writeBatch(db);
-      for (const p of memberPayments.slice(i, i + 450)) {
-        batch.set(
-          doc(db, "users", user.uid, "payments", p.id),
-          p,
-          { merge: true },
-        );
-      }
-      await batch.commit();
-    }
-
-    await reloadFromFirestore();
-  };
-
-
-  const reloadFromFirestore = async () => {
+  const reloadFromFirestore = useCallback(async () => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
     const userId = user.uid;
     const preserveMonth = state.selectedMonth;
     const preserveYear = state.selectedYear;
 
-    const [
-      membersSnapshot,
-      paymentsSnapshot,
-      distributionsSnapshot,
-      settingsSnap,
-    ] = await Promise.all([
-      getDocs(collection(db, "users", userId, "members")),
-      getDocs(collection(db, "users", userId, "payments")),
-      getDocs(collection(db, "users", userId, "distributions")),
-      getDoc(doc(db, "users", userId, "settings", "chit")),
-    ]);
+    const [membersSnapshot, paymentsSnapshot, distributionsSnapshot, settingsSnap] =
+      await Promise.all([
+        getDocs(membersCol(userId, chitId)),
+        getDocs(paymentsCol(userId, chitId)),
+        getDocs(distributionsCol(userId, chitId)),
+        getDoc(settingsDoc(userId, chitId)),
+      ]);
 
     const members: Member[] = membersSnapshot.docs.map((d) => ({
       id: d.id,
@@ -427,57 +388,35 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
       ...(d.data() as Omit<MonthlyPayment, "id">),
     }));
 
-    const rawDistributions: Distribution[] = distributionsSnapshot.docs.map(
-      (d) => ({
-        id: d.id,
-        ...(d.data() as Omit<Distribution, "id">),
-      }),
-    );
+    const rawDistributions: Distribution[] = distributionsSnapshot.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<Distribution, "id">),
+    }));
 
-    // Orphan detection: exclude payments/distributions whose memberId is missing.
-    const orphanPaymentDocs = rawPayments.filter(
-      (p) => !memberIdSet.has(p.memberId),
-    );
-    const orphanDistributionDocs = rawDistributions.filter(
-      (d) => !memberIdSet.has(d.memberId),
-    );
+    const orphanPaymentDocs = rawPayments.filter((p) => !memberIdSet.has(p.memberId));
+    const orphanDistributionDocs = rawDistributions.filter((d) => !memberIdSet.has(d.memberId));
 
     if (orphanPaymentDocs.length > 0 || orphanDistributionDocs.length > 0) {
       console.warn("Orphan records found during reloadFromFirestore:", {
         orphanPayments: orphanPaymentDocs.length,
         orphanDistributions: orphanDistributionDocs.length,
-        orphanPaymentIds: orphanPaymentDocs.slice(0, 50).map((p) => p.id),
-        orphanDistributionIds: orphanDistributionDocs
-          .slice(0, 50)
-          .map((d) => d.id),
       });
     }
 
-    const paymentsWithoutOrphans = rawPayments.filter((p) =>
-      memberIdSet.has(p.memberId),
-    );
-    const distributionsWithoutOrphans = rawDistributions.filter((d) =>
-      memberIdSet.has(d.memberId),
-    );
+    const paymentsWithoutOrphans = rawPayments.filter((p) => memberIdSet.has(p.memberId));
+    const distributionsWithoutOrphans = rawDistributions.filter((d) => memberIdSet.has(d.memberId));
 
-    // Optional automatic cleanup of orphan records in Firestore.
-    // This runs best-effort; it will not block app load.
     const AUTO_CLEAN_ORPHANS = true;
     if (AUTO_CLEAN_ORPHANS) {
       try {
         const DELETE_BATCH_SIZE = 450;
         const orphanPaymentDocRefs = orphanPaymentDocs.map((p) =>
-          doc(db, "users", userId, "payments", p.id),
+          doc(db, "users", userId, "chits", chitId, "payments", p.id),
         );
         const orphanDistributionDocRefs = orphanDistributionDocs.map((d) =>
-          doc(db, "users", userId, "distributions", d.id),
+          doc(db, "users", userId, "chits", chitId, "distributions", d.id),
         );
-
-        const orphanRefs = [
-          ...orphanPaymentDocRefs,
-          ...orphanDistributionDocRefs,
-        ];
-
+        const orphanRefs = [...orphanPaymentDocRefs, ...orphanDistributionDocRefs];
         for (let i = 0; i < orphanRefs.length; i += DELETE_BATCH_SIZE) {
           const batch = writeBatch(db);
           for (const ref of orphanRefs.slice(i, i + DELETE_BATCH_SIZE)) {
@@ -500,6 +439,8 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     dispatch({
       type: "LOAD_DATA",
       payload: {
+        chits: state.chits,
+        currentChitId: chitId,
         members,
         payments,
         distributions,
@@ -510,7 +451,22 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     });
 
     return { payments, distributions, members };
-  };
+  }, [chitId, state.chits, state.selectedMonth, state.selectedYear]);
+
+  const loadChitData = useCallback(async () => {
+    if (!chitId) return;
+    const user = auth.currentUser;
+    if (!user) return;
+
+    try {
+      const data = await reloadFromFirestore();
+      if (data) {
+        await repairStaleGivenMoney(data.payments, data.distributions, data.members);
+      }
+    } catch (error) {
+      console.error("Firestore load error:", error);
+    }
+  }, [chitId]);
 
   const repairRanRef = useRef("");
 
@@ -521,7 +477,7 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
   ) => {
     if (repairRanRef.current === "v2") return;
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
     const fixes: Array<{
       payment: MonthlyPayment;
@@ -546,35 +502,19 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
         payment.newBalance !== expectedNewBalance;
       if (!needsFix) continue;
 
-      fixes.push({
-        payment,
-        givenMoney: dist.amount,
-        newBalance: expectedNewBalance,
-      });
+      fixes.push({ payment, givenMoney: dist.amount, newBalance: expectedNewBalance });
     }
 
     if (fixes.length === 0) return;
 
-    console.info(
-      `[repairStaleGivenMoney] Fixing ${fixes.length} payment(s)`,
-      fixes.map((f) => ({
-        id: f.payment.id,
-        givenMoney: f.givenMoney,
-        newBalance: f.newBalance,
-      })),
-    );
+    console.info(`[repairStaleGivenMoney] Fixing ${fixes.length} payment(s)`);
 
     for (let i = 0; i < fixes.length; i += 450) {
       const batch = writeBatch(db);
       for (const fix of fixes.slice(i, i + 450)) {
-        const updatedPayment: MonthlyPayment = {
-          ...fix.payment,
-          givenMoney: fix.givenMoney,
-          newBalance: fix.newBalance,
-        };
         batch.set(
-          doc(db, "users", user.uid, "payments", updatedPayment.id),
-          updatedPayment,
+          doc(db, "users", user.uid, "chits", chitId, "payments", fix.payment.id),
+          { ...fix.payment, givenMoney: fix.givenMoney, newBalance: fix.newBalance },
           { merge: true },
         );
       }
@@ -582,18 +522,14 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     }
 
     for (const fix of fixes) {
-      const member = members.find(
-        (m) => m.id === fix.payment.memberId,
-      );
+      const member = members.find((m) => m.id === fix.payment.memberId);
       if (!member) continue;
-      const updatedPayment: MonthlyPayment = {
-        ...fix.payment,
-        givenMoney: fix.givenMoney,
-        newBalance: fix.newBalance,
-      };
       dispatch({
         type: "RECORD_PAYMENT",
-        payload: { payment: updatedPayment, updatedMember: member },
+        payload: {
+          payment: { ...fix.payment, givenMoney: fix.givenMoney, newBalance: fix.newBalance },
+          updatedMember: member,
+        },
       });
     }
 
@@ -606,6 +542,8 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
         dispatch({
           type: "LOAD_DATA",
           payload: {
+            chits: [],
+            currentChitId: null,
             members: [],
             payments: [],
             distributions: [],
@@ -616,39 +554,40 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
-
-      try {
-        const data = await reloadFromFirestore();
-        if (data) {
-          await repairStaleGivenMoney(
-            data.payments,
-            data.distributions,
-            data.members,
-          );
-        }
-      } catch (error) {
-        console.error("Firestore load error:", error);
-      }
+      await loadChits();
     });
 
     return () => unsubscribe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadChits]);
+
+  useEffect(() => {
+    if (chitId) {
+      loadChitData();
+    } else {
+      dispatch({
+        type: "LOAD_DATA",
+        payload: {
+          ...state,
+          members: [],
+          payments: [],
+          distributions: [],
+          settings: defaultSettings,
+          selectedMonth: defaultSettings.startMonth,
+          selectedYear: defaultSettings.startYear,
+        },
+      });
+    }
+  }, [chitId]);
 
   const setSelectedMonthYear = (month: number, year: number) => {
     dispatch({ type: "SET_SELECTED_MONTH_YEAR", payload: { month, year } });
   };
 
-  const addMember = async (memberData: {
-    name: string;
-    phone: string;
-  }) => {
+  const addMember = async (memberData: { name: string; phone: string }) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
-    const membersSnapshot = await getDocs(
-      collection(db, "users", user.uid, "members"),
-    );
+    const membersSnapshot = await getDocs(membersCol(user.uid, chitId));
     const existingMembers: Member[] = membersSnapshot.docs.map((d) => ({
       id: d.id,
       ...(d.data() as Omit<Member, "id">),
@@ -659,12 +598,10 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
       memberId = String(Number(memberId) + 1);
     }
 
-    const memberRef = doc(db, "users", user.uid, "members", memberId);
+    const memberRef = doc(db, "users", user.uid, "chits", chitId, "members", memberId);
     const existingDoc = await getDoc(memberRef);
     if (existingDoc.exists()) {
-      throw new ChitFundError(
-        `Member ID ${memberId} already exists. Please try again.`,
-      );
+      throw new ChitFundError(`Member ID ${memberId} already exists. Please try again.`);
     }
 
     const newMember = {
@@ -681,42 +618,33 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     dispatch({
       type: "SET_STATE",
       payload: {
-        members: [
-          ...existingMembers,
-          {
-            id: memberId,
-            ...(newMember as Omit<Member, "id">),
-          },
-        ],
+        members: [...existingMembers, { id: memberId, ...(newMember as Omit<Member, "id">) }],
       },
     });
   };
 
   const updateMember = async (member: Member) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
-    await setDoc(doc(db, "users", user.uid, "members", member.id), member, {
-      merge: true,
-    });
-
+    await setDoc(
+      doc(db, "users", user.uid, "chits", chitId, "members", member.id),
+      member,
+      { merge: true },
+    );
     dispatch({ type: "UPDATE_MEMBER", payload: member });
   };
 
   const deleteMember = async (id: string) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
     const userId = user.uid;
 
     try {
-      // Data integrity: delete member + all related payments/distributions.
-      // If any operation fails, we throw and avoid leaving partial state.
-
-      // Fetch docs first so we can plan batch deletes.
       const [paymentsSnap, distributionsSnap] = await Promise.all([
-        getDocs(collection(db, "users", userId, "payments")),
-        getDocs(collection(db, "users", userId, "distributions")),
+        getDocs(paymentsCol(userId, chitId)),
+        getDocs(distributionsCol(userId, chitId)),
       ]);
 
       const paymentsToDelete = paymentsSnap.docs.filter(
@@ -726,10 +654,9 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
         (d) => (d.data() as Distribution).memberId === id,
       );
 
-      const DELETE_BATCH_SIZE = 450; // under Firestore batch limit (500)
-
+      const DELETE_BATCH_SIZE = 450;
       const deletions: Array<{ ref: any }> = [
-        { ref: doc(db, "users", userId, "members", id) },
+        { ref: doc(db, "users", userId, "chits", chitId, "members", id) },
         ...paymentsToDelete.map((d) => ({ ref: d.ref })),
         ...distributionsToDelete.map((d) => ({ ref: d.ref })),
       ];
@@ -742,14 +669,12 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
         await batch.commit();
       }
 
-      // Reload as source-of-truth so totals across pages are recalculated.
       await reloadFromFirestore();
     } catch (error) {
       console.error("deleteMember failed:", { memberId: id, error });
       throw error;
     }
   };
-
 
   const recordPayment = async (
     memberId: string,
@@ -758,7 +683,7 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     principalPaid: number,
   ): Promise<MonthlyPayment | null> => {
     const member = state.members.find((m) => m.id === memberId);
-    if (!member) return null;
+    if (!member || !chitId) return null;
 
     if (hasMemberPaid(memberId, month, year)) {
       throw new ChitFundError("Payment already recorded for this month.");
@@ -784,39 +709,29 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
       paidAt: new Date().toISOString(),
     };
 
-    const updatedMember: Member = {
-      ...member,
-      balance: calc.newBalance,
-    };
+    const updatedMember: Member = { ...member, balance: calc.newBalance };
 
     const user = auth.currentUser;
     if (!user) return null;
 
     const batch = writeBatch(db);
-    batch.set(doc(db, "users", user.uid, "payments", payment.id), payment, {
-      merge: true,
-    });
     batch.set(
-      doc(db, "users", user.uid, "members", updatedMember.id),
+      doc(db, "users", user.uid, "chits", chitId, "payments", payment.id),
+      payment,
+      { merge: true },
+    );
+    batch.set(
+      doc(db, "users", user.uid, "chits", chitId, "members", updatedMember.id),
       updatedMember,
       { merge: true },
     );
-
     await batch.commit();
 
-    dispatch({
-      type: "RECORD_PAYMENT",
-      payload: { payment, updatedMember },
-    });
-
+    dispatch({ type: "RECORD_PAYMENT", payload: { payment, updatedMember } });
     return payment;
   };
 
-  const buildPaymentForMember = (
-    member: Member,
-    month: number,
-    year: number,
-  ): MonthlyPayment => {
+  const buildPaymentForMember = (member: Member, month: number, year: number): MonthlyPayment => {
     const memberPayments = getMemberPayments(member.id);
     const outstanding = resolveOutstandingBalance(member, memberPayments);
     const contribution = getContributionAmount(month, year);
@@ -840,10 +755,9 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
 
   const markAllPaidForMonth = async (month: number, year: number) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
     const alreadyPaid = getPaidMemberIds(state.payments, month, year);
-
     const payments: MonthlyPayment[] = [...state.members]
       .sort((a, b) => parseInt(a.id, 10) - parseInt(b.id, 10))
       .filter((m) => !alreadyPaid.has(m.id))
@@ -852,9 +766,11 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     for (let i = 0; i < payments.length; i += 450) {
       const batch = writeBatch(db);
       for (const p of payments.slice(i, i + 450)) {
-        batch.set(doc(db, "users", user.uid, "payments", p.id), p, {
-          merge: true,
-        });
+        batch.set(
+          doc(db, "users", user.uid, "chits", chitId, "payments", p.id),
+          p,
+          { merge: true },
+        );
       }
       await batch.commit();
     }
@@ -870,24 +786,24 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     year: number,
   ): Promise<number> => {
     const user = auth.currentUser;
-    if (!user || memberIds.length === 0) return 0;
+    if (!user || !chitId || memberIds.length === 0) return 0;
 
     const selectedIds = new Set(memberIds);
     const alreadyPaid = getPaidMemberIds(state.payments, month, year);
 
     const payments: MonthlyPayment[] = [...state.members]
       .sort((a, b) => parseInt(a.id, 10) - parseInt(b.id, 10))
-      .filter(
-        (member) => selectedIds.has(member.id) && !alreadyPaid.has(member.id),
-      )
+      .filter((member) => selectedIds.has(member.id) && !alreadyPaid.has(member.id))
       .map((member) => buildPaymentForMember(member, month, year));
 
     for (let i = 0; i < payments.length; i += 450) {
       const batch = writeBatch(db);
       for (const payment of payments.slice(i, i + 450)) {
-        batch.set(doc(db, "users", user.uid, "payments", payment.id), payment, {
-          merge: true,
-        });
+        batch.set(
+          doc(db, "users", user.uid, "chits", chitId, "payments", payment.id),
+          payment,
+          { merge: true },
+        );
       }
       await batch.commit();
     }
@@ -899,23 +815,77 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     return payments.length;
   };
 
+  const applyContributionToAllMembersForMonth = async (
+    month: number,
+    year: number,
+    contribution: number,
+  ) => {
+    const user = auth.currentUser;
+    if (!user || !chitId) return;
+
+    const safeContribution = Math.max(0, contribution);
+    const paymentsById = new Map(state.payments.map((p) => [p.id, p]));
+
+    const buildUpdatedPayment = (memberId: string): MonthlyPayment => {
+      const paymentId = paymentDocId(memberId, month, year);
+      const existing = paymentsById.get(paymentId);
+
+      const base: MonthlyPayment = existing
+        ? existing
+        : {
+            id: paymentId,
+            memberId,
+            month,
+            year,
+            previousBalance: 0,
+            contribution: safeContribution,
+            principalPaid: 0,
+            interest: 0,
+            totalPaid: safeContribution,
+            newBalance: 0,
+            givenMoney: 0,
+            paidAt: new Date().toISOString(),
+          };
+
+      return {
+        ...base,
+        contribution: safeContribution,
+        totalPaid: safeContribution + (base.principalPaid ?? 0) + (base.interest ?? 0),
+      };
+    };
+
+    const memberPayments: MonthlyPayment[] = state.members.map((m) => buildUpdatedPayment(m.id));
+
+    for (let i = 0; i < memberPayments.length; i += 450) {
+      const batch = writeBatch(db);
+      for (const p of memberPayments.slice(i, i + 450)) {
+        batch.set(
+          doc(db, "users", user.uid, "chits", chitId, "payments", p.id),
+          p,
+          { merge: true },
+        );
+      }
+      await batch.commit();
+    }
+
+    await reloadFromFirestore();
+  };
+
   const addDistribution = async (
     memberId: string,
     month: number,
     year: number,
     amount: number,
-  ): Promise<void> => {
+  ) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
     if (amount <= 0) {
       throw new ChitFundError("Distribution amount must be greater than zero.");
     }
 
     if (hasMemberDistribution(memberId, month, year)) {
-      throw new ChitFundError(
-        "This member already received a loan for this month.",
-      );
+      throw new ChitFundError("This member already received a loan for this month.");
     }
 
     const remaining = getRemainingDistributionForMonth(month, year);
@@ -937,46 +907,37 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
       givenAt: new Date().toISOString(),
     };
 
-    const updatedMember: Member = {
-      ...member,
-      balance: member.balance + amount,
-    };
-
+    const updatedMember: Member = { ...member, balance: member.balance + amount };
     const paymentId = paymentDocId(memberId, month, year);
     const existingPayment = state.payments.find((p) => p.id === paymentId);
 
     const batch = writeBatch(db);
     batch.set(
-      doc(db, "users", user.uid, "distributions", distribution.id),
+      doc(db, "users", user.uid, "chits", chitId, "distributions", distribution.id),
       distribution,
       { merge: true },
     );
     batch.set(
-      doc(db, "users", user.uid, "members", updatedMember.id),
+      doc(db, "users", user.uid, "chits", chitId, "members", updatedMember.id),
       updatedMember,
       { merge: true },
     );
 
     if (existingPayment) {
-      const updatedPayment: MonthlyPayment = {
+      const updatedPayment = {
         ...existingPayment,
         givenMoney: (existingPayment.givenMoney ?? 0) + amount,
         newBalance: existingPayment.newBalance + amount,
       };
       batch.set(
-        doc(db, "users", user.uid, "payments", paymentId),
+        doc(db, "users", user.uid, "chits", chitId, "payments", paymentId),
         updatedPayment,
         { merge: true },
       );
       await batch.commit();
-
-      dispatch({
-        type: "RECORD_PAYMENT",
-        payload: { payment: updatedPayment, updatedMember },
-      });
+      dispatch({ type: "RECORD_PAYMENT", payload: { payment: updatedPayment, updatedMember } });
     } else {
       await batch.commit();
-
       dispatch({ type: "UPDATE_MEMBER", payload: updatedMember });
     }
 
@@ -985,11 +946,9 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
 
   const deleteDistribution = async (distributionId: string) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
-    const distribution = state.distributions.find(
-      (d) => d.id === distributionId,
-    );
+    const distribution = state.distributions.find((d) => d.id === distributionId);
     if (!distribution) return;
 
     const member = state.members.find((m) => m.id === distribution.memberId);
@@ -1000,62 +959,47 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
       balance: Math.max(0, member.balance - distribution.amount),
     };
 
-    const paymentId = paymentDocId(
-      distribution.memberId,
-      distribution.month,
-      distribution.year,
-    );
+    const paymentId = paymentDocId(distribution.memberId, distribution.month, distribution.year);
     const existingPayment = state.payments.find((p) => p.id === paymentId);
 
     const batch = writeBatch(db);
-    batch.delete(doc(db, "users", user.uid, "distributions", distributionId));
+    batch.delete(
+      doc(db, "users", user.uid, "chits", chitId, "distributions", distributionId),
+    );
     batch.set(
-      doc(db, "users", user.uid, "members", updatedMember.id),
+      doc(db, "users", user.uid, "chits", chitId, "members", updatedMember.id),
       updatedMember,
       { merge: true },
     );
 
     if (existingPayment) {
-      const updatedPayment: MonthlyPayment = {
+      const updatedPayment = {
         ...existingPayment,
-        givenMoney: Math.max(
-          0,
-          (existingPayment.givenMoney ?? 0) - distribution.amount,
-        ),
+        givenMoney: Math.max(0, (existingPayment.givenMoney ?? 0) - distribution.amount),
         newBalance: Math.max(0, existingPayment.newBalance - distribution.amount),
       };
       batch.set(
-        doc(db, "users", user.uid, "payments", paymentId),
+        doc(db, "users", user.uid, "chits", chitId, "payments", paymentId),
         updatedPayment,
         { merge: true },
       );
       await batch.commit();
-
-      dispatch({
-        type: "RECORD_PAYMENT",
-        payload: { payment: updatedPayment, updatedMember },
-      });
+      dispatch({ type: "RECORD_PAYMENT", payload: { payment: updatedPayment, updatedMember } });
     } else {
       await batch.commit();
-
       dispatch({ type: "UPDATE_MEMBER", payload: updatedMember });
     }
 
     dispatch({ type: "DELETE_DISTRIBUTION", payload: distributionId });
   };
 
-  const deletePayment = async (
-    memberId: string,
-    month: number,
-    year: number,
-  ) => {
+  const deletePayment = async (memberId: string, month: number, year: number) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
     const paymentId = paymentDocId(memberId, month, year);
-
     const batch = writeBatch(db);
-    batch.delete(doc(db, "users", user.uid, "payments", paymentId));
+    batch.delete(doc(db, "users", user.uid, "chits", chitId, "payments", paymentId));
     await batch.commit();
 
     dispatch({ type: "DELETE_PAYMENT", payload: paymentId });
@@ -1064,17 +1008,63 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = async (settings: Settings) => {
     const user = auth.currentUser;
-    if (!user) return;
+    if (!user || !chitId) return;
 
-    await setDoc(doc(db, "users", user.uid, "settings", "chit"), settings, {
-      merge: true,
-    });
-
+    await setDoc(settingsDoc(user.uid, chitId), settings, { merge: true });
     dispatch({ type: "UPDATE_SETTINGS", payload: settings });
   };
 
-  const getMemberBalance = (memberId: string) => {
-    return getMemberOutstandingBalance(memberId);
+  const getMemberBalance = (memberId: string) => getMemberOutstandingBalance(memberId);
+
+  const createChit = async (name: string, chitSettings: Settings): Promise<string> => {
+    const user = auth.currentUser;
+    if (!user) throw new ChitFundError("Not authenticated");
+
+    const chitRef = doc(collection(db, "users", user.uid, "chits"));
+    const chitId = chitRef.id;
+
+    const newChit: Chit = {
+      id: chitId,
+      name,
+      createdDate: new Date().toISOString(),
+      memberCount: 0,
+      totalCollected: 0,
+      ownerId: user.uid,
+    };
+
+    await setDoc(chitRef, newChit);
+    await setDoc(settingsDoc(user.uid, chitId), chitSettings);
+
+    dispatch({ type: "ADD_CHIT", payload: newChit });
+    return chitId;
+  };
+
+  const deleteChit = async (id: string) => {
+    const user = auth.currentUser;
+    if (!user) return;
+
+    await deleteDoc(chitDoc(user.uid, id));
+    dispatch({ type: "REMOVE_CHIT", payload: id });
+    if (state.currentChitId === id) {
+      dispatch({ type: "SET_CURRENT_CHIT", payload: null });
+    }
+  };
+
+  const getChitSummary = async (chitId: string) => {
+    const user = auth.currentUser;
+    if (!user) return { memberCount: 0, totalCollected: 0 };
+
+    const [membersSnap, paymentsSnap] = await Promise.all([
+      getDocs(membersCol(user.uid, chitId)),
+      getDocs(paymentsCol(user.uid, chitId)),
+    ]);
+
+    const members = membersSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Member, "id">) }));
+    const payments = paymentsSnap.docs.map((d) => d.data() as MonthlyPayment);
+
+    const totalCollected = payments.reduce((sum, p) => sum + (p.totalPaid ?? 0), 0);
+
+    return { memberCount: members.length, totalCollected };
   };
 
   return (
@@ -1107,9 +1097,13 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
         hasMemberDistribution,
         getContributionAmount,
         applyContributionToAllMembersForMonth,
+        loadChits,
+        setCurrentChit,
+        createChit,
+        deleteChit,
+        getChitSummary,
       }}
     >
-
       {children}
     </ChitFundContext.Provider>
   );
