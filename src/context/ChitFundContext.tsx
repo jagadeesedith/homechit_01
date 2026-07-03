@@ -1043,7 +1043,34 @@ export function ChitFundProvider({ children }: { children: ReactNode }) {
     const user = auth.currentUser;
     if (!user) return;
 
-    await deleteDoc(chitDoc(user.uid, id));
+    const userId = user.uid;
+
+    // Delete all subcollections first
+    const [membersSnap, paymentsSnap, distributionsSnap] = await Promise.all([
+      getDocs(membersCol(userId, id)),
+      getDocs(paymentsCol(userId, id)),
+      getDocs(distributionsCol(userId, id)),
+    ]);
+
+    const allDocs = [
+      ...membersSnap.docs.map((d) => d.ref),
+      ...paymentsSnap.docs.map((d) => d.ref),
+      ...distributionsSnap.docs.map((d) => d.ref),
+      doc(db, "users", userId, "chits", id, "settings", "chit"),
+    ];
+
+    const BATCH_SIZE = 450;
+    for (let i = 0; i < allDocs.length; i += BATCH_SIZE) {
+      const batch = writeBatch(db);
+      for (const ref of allDocs.slice(i, i + BATCH_SIZE)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    // Delete chit document
+    await deleteDoc(chitDoc(userId, id));
+
     dispatch({ type: "REMOVE_CHIT", payload: id });
     if (state.currentChitId === id) {
       dispatch({ type: "SET_CURRENT_CHIT", payload: null });

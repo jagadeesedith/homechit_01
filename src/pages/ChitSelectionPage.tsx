@@ -2,8 +2,18 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useChitFund } from "@/context/ChitFundContext";
-import { Coins, Plus, Users, IndianRupee, LogOut, Loader2, AlertTriangle } from "lucide-react";
+import { Coins, Plus, Users, IndianRupee, LogOut, Loader2, AlertTriangle, Trash2 } from "lucide-react";
 import { NewChitDialog } from "@/components/NewChitDialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { formatINR } from "@/lib/utils";
 import { hasFlatData, migrateFlatDataToChit } from "@/lib/migrateToMultiChit";
 import { auth } from "@/lib/firebase";
@@ -13,12 +23,14 @@ import { toast } from "sonner";
 export function ChitSelectionPage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { state, loadChits, getChitSummary, setCurrentChit } = useChitFund();
+  const { state, loadChits, getChitSummary, setCurrentChit, deleteChit } = useChitFund();
   const [summaries, setSummaries] = useState<Record<string, { memberCount: number; totalCollected: number }>>({});
   const [showNewChit, setShowNewChit] = useState(false);
   const [loadingSummaries, setLoadingSummaries] = useState(false);
   const [hasLegacyData, setHasLegacyData] = useState(false);
   const [migrating, setMigrating] = useState(false);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     loadChits();
@@ -76,6 +88,22 @@ export function ChitSelectionPage() {
   const handleOpenChit = (chitId: string) => {
     setCurrentChit(chitId);
     navigate(`/chit/${chitId}/dashboard`);
+  };
+
+  const handleDeleteChit = async () => {
+    if (!deleteConfirmId) return;
+    setDeleting(true);
+    try {
+      await deleteChit(deleteConfirmId);
+      toast.success("Chit fund deleted");
+      setDeleteConfirmId(null);
+      await loadChits();
+    } catch (error) {
+      console.error(error);
+      toast.error("Failed to delete chit fund");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -167,6 +195,7 @@ export function ChitSelectionPage() {
                   memberCount={summary?.memberCount ?? chit.memberCount}
                   totalCollected={summary?.totalCollected ?? chit.totalCollected}
                   onOpen={() => handleOpenChit(chit.id)}
+                  onDelete={() => setDeleteConfirmId(chit.id)}
                 />
               );
             })}
@@ -210,6 +239,28 @@ export function ChitSelectionPage() {
         )}
       </div>
 
+      {/* Delete Confirmation */}
+      <AlertDialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Chit Fund?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete this chit fund and all its members, payments, and distributions. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteChit}
+              disabled={deleting}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <NewChitDialog open={showNewChit} onOpenChange={setShowNewChit} />
     </div>
   );
@@ -220,16 +271,27 @@ function ChitCard({
   memberCount,
   totalCollected,
   onOpen,
+  onDelete,
 }: {
   chit: Chit;
   memberCount: number;
   totalCollected: number;
   onOpen: () => void;
+  onDelete: () => void;
 }) {
   const createdYear = chit.createdDate ? new Date(chit.createdDate).getFullYear() : "-";
 
   return (
     <div className="group relative rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 transition-all duration-300 overflow-hidden">
+      {/* Delete button - visible on hover */}
+      <button
+        onClick={(e) => { e.stopPropagation(); onDelete(); }}
+        className="absolute top-3 right-3 z-10 w-8 h-8 rounded-lg bg-red-500/80 hover:bg-red-500 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        title="Delete chit fund"
+      >
+        <Trash2 className="w-4 h-4 text-white" />
+      </button>
+
       <div className="p-6 space-y-4">
         {/* Top section */}
         <div className="flex items-start justify-between">
@@ -240,7 +302,7 @@ function ChitCard({
             <p className="text-xs text-blue-400/70 mt-1">{createdYear}</p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600/30 to-indigo-600/30 flex items-center justify-center">
-            <Coins className="w-5 h-5 text-blue-400" />
+            <Coins className="w-5 h-5 text-white/70" />
           </div>
         </div>
 
