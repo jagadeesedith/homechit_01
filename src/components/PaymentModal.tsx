@@ -22,6 +22,7 @@ export function PaymentModal({ memberId, month, year, onClose }: PaymentModalPro
     deletePayment,
   } = useChitFund();
   const [principalPaid, setPrincipalPaid] = useState('0');
+  const [amountReceived, setAmountReceived] = useState('');
 
   const member = state.members.find(m => m.id === memberId);
   const isAlreadyPaid = hasMemberPaid(memberId, month, year);
@@ -33,6 +34,18 @@ export function PaymentModal({ memberId, month, year, onClose }: PaymentModalPro
   const interest = (lastBalance * state.settings.interestRate) / 100;
   const totalToCollect = contribution + principalNum + interest;
   const newBalance = lastBalance - principalNum;
+
+  const amountReceivedNum = parseFloat(amountReceived) || 0;
+  const changeToReturn = amountReceivedNum - totalToCollect;
+
+  const roundUpTo = (value: number, multiple: number) =>
+    Math.ceil(value / multiple) * multiple;
+
+  const quickReceivedOptions = [
+    { label: `Exact ${formatINR(totalToCollect)}`, value: Math.round(totalToCollect) },
+    { label: `Round ${formatINR(roundUpTo(totalToCollect, 100))}`, value: roundUpTo(totalToCollect, 100) },
+    { label: `Round ${formatINR(roundUpTo(totalToCollect, 500))}`, value: roundUpTo(totalToCollect, 500) },
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,6 +159,54 @@ export function PaymentModal({ memberId, month, year, onClose }: PaymentModalPro
                   ))}
                 </div>
               </div>
+
+              {/* Amount Received input */}
+              <div className="mt-4">
+                <label className="text-xs font-semibold text-cyan-700 uppercase tracking-wider">
+                  🤝 Amount Received (Optional)
+                </label>
+
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={amountReceived}
+                  onChange={(e) => setAmountReceived(e.target.value)}
+                  placeholder="Member kudutha total cash"
+                  className="admin-input mt-2 w-full p-4 text-lg"
+                />
+
+                {/* Quick round amount buttons */}
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {quickReceivedOptions.map((option) => (
+                    <button
+                      key={option.label}
+                      type="button"
+                      onClick={() => setAmountReceived(String(option.value))}
+                      className={`admin-press admin-transition rounded-full border px-4 py-2 text-sm font-semibold shadow-sm transition-[background-color,border-color,color,transform]
+                        ${
+                          amountReceived === String(option.value)
+                            ? 'border-purple-200 bg-purple-600 text-white'
+                            : 'border-purple-100 bg-purple-50 text-purple-800 hover:bg-purple-100'
+                        }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Change to Return card - only shows when there's excess */}
+              {amountReceivedNum > 0 && changeToReturn > 0 && (
+                <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-2xl border border-purple-200 p-4 mt-3">
+                  <p className="text-sm font-semibold text-purple-700">
+                    💵 Change to Return
+                  </p>
+                  <h2 className="text-3xl font-black text-purple-700 mt-1">
+                    {formatINR(changeToReturn)}
+                  </h2>
+                </div>
+              )}
 
               {/* New Balance full-width card */}
               <div className="bg-gradient-to-r from-amber-50 to-yellow-100 rounded-2xl border border-yellow-300 p-4 mt-4">
