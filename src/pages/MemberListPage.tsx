@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Plus, Pencil, Trash2, Search, X } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, X, FileSpreadsheet } from "lucide-react";
 import * as XLSX from "xlsx";
 import { auth, db } from "@/lib/firebase";
 import { doc, writeBatch } from "firebase/firestore";
@@ -82,6 +82,68 @@ export function MemberListPage() {
     setFormData({ name: "", phone: "" });
     setEditingMember(null);
     setShowForm(true);
+  };
+
+  const handleExportExcel = () => {
+    if (filteredMembers.length === 0) {
+      toast.info("There are no members to export");
+      return;
+    }
+
+    try {
+      // Export the same members currently visible in the list, including the
+      // live balance calculated by the application's existing balance logic.
+      const memberRows = filteredMembers.map((member) => ({
+        ID: member.id,
+        Name: member.name,
+        Phone: member.phone || "",
+        "Join Date": member.joinDate || "",
+        "Balance (₹)": Number(getMemberBalance(member.id) || 0),
+      }));
+
+      const totalBalance = memberRows.reduce(
+        (total, member) => total + member["Balance (₹)"],
+        0,
+      );
+
+      const worksheet = XLSX.utils.json_to_sheet(memberRows);
+      worksheet["!cols"] = [
+        { wch: 10 },
+        { wch: 28 },
+        { wch: 18 },
+        { wch: 16 },
+        { wch: 18 },
+      ];
+      worksheet["!autofilter"] = {
+        ref: `A1:E${memberRows.length + 1}`,
+      };
+
+      // Keep balances numeric in Excel so the exported values can be summed.
+      for (let row = 2; row <= memberRows.length + 1; row += 1) {
+        const balanceCell = worksheet[`E${row}`];
+        if (balanceCell) balanceCell.z = '"₹"#,##0.00';
+      }
+
+      // Add a clear total below the exported member rows.
+      const totalRow = memberRows.length + 3;
+      XLSX.utils.sheet_add_aoa(
+        worksheet,
+        [["", "", "", "Total Member Balance", totalBalance]],
+        { origin: `A${totalRow}` },
+      );
+      const totalCell = worksheet[`E${totalRow}`];
+      if (totalCell) totalCell.z = '"₹"#,##0.00';
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Member List");
+
+      const today = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(workbook, `HomeChit_Member_List_${today}.xlsx`);
+      toast.success(`${memberRows.length} member(s) exported with balances`);
+    } catch (error) {
+      console.error("Member Excel export failed:", error);
+      toast.error("Failed to export member list");
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -186,22 +248,34 @@ export function MemberListPage() {
         </h1>
         <button
           onClick={handleAddNew}
-          className="flex items-center gap-2 px-4 py-2 bg-[#004b87] text-white text-sm font-medium rounded-lg hover:bg-[#003a6b] transition-colors"
+          className="flex items-center justify-center gap-2 px-4 py-2 bg-[#004b87] text-white text-sm font-medium rounded-lg hover:bg-[#003a6b] transition-colors"
         >
           <Plus className="w-4 h-4" />
           Add Member
         </button>
 
-        <label className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg cursor-pointer hover:bg-emerald-700 transition-colors">
-          {isImporting ? "Importing..." : "Import Excel"}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            title="Export the visible member list with current balances"
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-[#0b7a4b] text-white text-sm font-medium rounded-lg hover:bg-[#08643d] transition-colors"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Export Excel
+          </button>
 
-          <input
-            type="file"
-            accept=".xlsx,.csv"
-            onChange={handleFileUpload}
-            className="hidden"
-          />
-        </label>
+          <label className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg cursor-pointer hover:bg-emerald-700 transition-colors">
+            {isImporting ? "Importing..." : "Import Excel"}
+
+            <input
+              type="file"
+              accept=".xlsx,.csv"
+              onChange={handleFileUpload}
+              className="hidden"
+            />
+          </label>
+        </div>
       </div>
 
       {showForm && (
