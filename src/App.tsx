@@ -13,6 +13,7 @@ import { DistributionPage } from '@/pages/DistributionPage';
 import { MemberListPage } from '@/pages/MemberListPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { DownloadCenterPage } from '@/pages/DownloadCenterPage';
+import { LastMonthSettlementPage } from '@/pages/LastMonthSettlementPage';
 import { OverduePage } from '@/pages/OverduePage';
 import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { MaturityPage } from '@/pages/MaturityPage';
@@ -52,6 +53,8 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+
+        
         <Route
           path="/chit/:chitId/dashboard"
           element={
@@ -102,6 +105,27 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+  path="/chit/:chitId/last-month-settlement"
+  element={
+    <ProtectedRoute>
+      <ChitRoute>
+        <LastMonthSettlementPage />
+      </ChitRoute>
+    </ProtectedRoute>
+  }
+/>
+
+<Route
+  path="/chit/:chitId/last-month-settlement/admin"
+  element={
+    <ProtectedRoute>
+      <ChitRoute>
+        <LastMonthSettlementPage admin />
+      </ChitRoute>
+    </ProtectedRoute>
+  }
+/>
         <Route
           path="/chit/:chitId/settings"
           element={

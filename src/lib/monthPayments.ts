@@ -76,8 +76,12 @@ export function sumTotalPaid(
   const monthPayments = payments.filter(
     (p) => p.month === month && p.year === year,
   );
+  // `totalPaid` is the recorded amount actually collected for the payment.
+  // Use it directly instead of rebuilding the value from component fields:
+  // imported/legacy records may have a correct totalPaid while one or more
+  // component fields are incomplete or were normalized differently.
   return dedupePaymentsByMember(monthPayments).reduce(
-    (sum, p) => sum + p.contribution + p.principalPaid + p.interest,
+    (sum, payment) => sum + (Number(payment.totalPaid) || 0),
     0,
   );
 }

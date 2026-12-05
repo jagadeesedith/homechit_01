@@ -30,6 +30,7 @@ const navItemConfigs = [
   { path: 'member-history', label: 'Member History', icon: History },
   { path: 'members', label: 'Member List', icon: Users },
   { path: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { path: 'last-month-settlement', label: 'Last Month Settlement', icon: HandCoins },
   { path: 'maturity', label: 'Maturity', icon: Trophy },
   { path: 'settings', label: 'Settings', icon: Settings },
 ];
