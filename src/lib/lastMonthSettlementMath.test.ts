@@ -75,10 +75,9 @@ describe('last month settlement calculations', () => {
 
   it('provides the rounded quick cash amounts', () => {
     expect(getSettlementQuickAmounts(6320)).toEqual([
-      { label: 'Exact Amount', value: 6320 },
+      { label: '₹6,350', value: 6350 },
       { label: '₹6,400', value: 6400 },
       { label: '₹6,500', value: 6500 },
-      { label: '₹7,000', value: 7000 },
     ]);
   });
 });

@@ -169,6 +169,8 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
   const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
+  const [memberView, setMemberView] = useState<'groups' | 'all'>('groups');
+  const [activeGroupStart, setActiveGroupStart] = useState(1);
 
   const [showSettlement, setShowSettlement] = useState(false);
   const [settlementStep, setSettlementStep] = useState<SettlementStep>('details');
@@ -299,13 +301,31 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
     () => new Set(activeClosings.flatMap((record) => record.selectedMemberIds || [])),
     [activeClosings],
   );
+  const maxMemberNumber = useMemo(
+    () => Math.max(0, ...activeMembers.map((member) => Number(member.id)).filter(Number.isFinite)),
+    [activeMembers],
+  );
+  const memberGroups = useMemo(() => {
+    const groups: number[] = [];
+    for (let start = 1; start <= maxMemberNumber; start += 10) groups.push(start);
+    return groups;
+  }, [maxMemberNumber]);
   const filteredMembers = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
-    if (!search) return activeMembers;
-    return activeMembers.filter((member) =>
-      `${member.id} ${member.name} ${member.phone || ''}`.toLocaleLowerCase().includes(search),
-    );
-  }, [activeMembers, query]);
+    let members = activeMembers;
+    if (search) {
+      return members.filter((member) =>
+        `${member.id} ${member.name} ${member.phone || ''}`.toLocaleLowerCase().includes(search),
+      );
+    }
+    if (memberView === 'groups') {
+      members = members.filter((member) => {
+        const memberNumber = Number(member.id);
+        return Number.isFinite(memberNumber) && memberNumber >= activeGroupStart && memberNumber <= activeGroupStart + 9;
+      });
+    }
+    return members;
+  }, [activeMembers, activeGroupStart, memberView, query]);
 
   const primary = activeMembers.find((member) => member.id === primaryId);
   const lastBalance = primary ? Math.max(0, toInteger(getMemberOutstandingBalance(primary.id))) : 0;
@@ -329,17 +349,17 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
     : settlementMath.amountToPayMember;
   const cashInRequired = amountToCollect;
   const cashOutRequired = amountToPayMember;
-  const receivedValue = amountReceived === '' ? 0 : Math.max(0, toInteger(Number(amountReceived)));
-  const paidValue = amountPaidToMember === '' ? 0 : Math.max(0, toInteger(Number(amountPaidToMember)));
+  // Cash adjustment inputs are optional. Empty (or below-due) values mean exact settlement.
+  const enteredReceivedValue = amountReceived === '' ? cashInRequired : Math.max(0, toInteger(Number(amountReceived)));
+  const enteredPaidValue = amountPaidToMember === '' ? cashOutRequired : Math.max(0, toInteger(Number(amountPaidToMember)));
+  const receivedValue = cashInRequired > 0 ? Math.max(cashInRequired, enteredReceivedValue) : 0;
+  const paidValue = cashOutRequired > 0 ? Math.max(cashOutRequired, enteredPaidValue) : 0;
   const changeReturned = cashInRequired > 0
     ? calculateSettlementChange(cashInRequired, receivedValue)
     : 0;
   const extraPaidToMember = cashOutRequired > 0
     ? Math.max(0, paidValue - cashOutRequired)
     : 0;
-  const cashInputsValid =
-    (cashInRequired === 0 || receivedValue >= cashInRequired) &&
-    (cashOutRequired === 0 || paidValue >= cashOutRequired);
   const selectedAdditionalMembers = additionalHolderIds
     .filter(Boolean)
     .map((id) => activeMembers.find((member) => member.id === id))
@@ -482,17 +502,8 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
     });
   };
 
-  const validateCashInputs = () => {
-    if (cashInRequired > 0 && receivedValue < cashInRequired) {
-      toast.error(`Money coming in must be at least ${money(cashInRequired)}.`);
-      return false;
-    }
-    if (cashOutRequired > 0 && paidValue < cashOutRequired) {
-      toast.error(`Money going out must be at least ${money(cashOutRequired)}.`);
-      return false;
-    }
-    return true;
-  };
+  // Optional cash adjustments never gate the settlement workflow.
+  const validateCashInputs = () => true;
 
   const continueToHolders = () => {
     if (!primary) {
@@ -835,13 +846,34 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
           <div className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search member ID, name or phone" className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm font-medium text-slate-800 outline-none transition focus:border-blue-400 focus:bg-white focus:ring-4 focus:ring-blue-100" /></div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs font-bold"><span className="inline-flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-rose-700"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> RED · Pending</span><span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-emerald-700"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> GREEN · Settled</span></div>
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+          <button type="button" onClick={() => { setMemberView('groups'); setActiveGroupStart(memberGroups[0] ?? 1); }} className={`min-h-11 rounded-lg px-3 text-sm font-extrabold transition ${memberView === 'groups' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>Groups</button>
+          <button type="button" onClick={() => setMemberView('all')} className={`min-h-11 rounded-lg px-3 text-sm font-extrabold transition ${memberView === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>All</button>
+        </div>
+        {memberView === 'groups' && !query.trim() && (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {memberGroups.map((start) => {
+              const end = Math.min(start + 9, maxMemberNumber);
+              const pendingInGroup = activeMembers.filter((member) => {
+                const id = Number(member.id);
+                return id >= start && id <= end && !closedIds.has(member.id);
+              }).length;
+              return (
+                <button key={start} type="button" onClick={() => setActiveGroupStart(start)} className={`min-h-[64px] rounded-2xl border p-3 text-left transition ${activeGroupStart === start ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-100' : 'border-slate-200 bg-slate-50 hover:border-blue-300 hover:bg-blue-50/60'}`}>
+                  <span className="block text-sm font-black text-slate-900">{start}-{end}</span>
+                  <span className="mt-1 block text-[11px] font-semibold text-slate-500">{pendingInGroup} pending</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3 text-xs font-bold"><span className="inline-flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-rose-700"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> RED · Pending</span><span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-emerald-700"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> GREEN · Settled</span><span className="text-slate-500">Showing {filteredMembers.length} members</span></div>
 
         {filteredMembers.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center text-sm font-semibold text-slate-500">No members match your search.</div>
         ) : (
           <div className="max-h-[55vh] min-h-[220px] overflow-y-auto overscroll-contain pr-2">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
             {filteredMembers.map((member) => {
               const isClosed = closedIds.has(member.id);
               const record = activeClosings.find((item) => item.selectedMemberIds.includes(member.id));
@@ -948,22 +980,20 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
                 {(cashInRequired > 0) && (
                   <div className="rounded-2xl border border-emerald-200 bg-white p-4">
                     <label className="block text-sm font-extrabold text-emerald-800">+ Amount Received <span className="font-semibold text-slate-500">(Money Comes IN)</span>
-                      <input type="number" min="0" step="1" value={amountReceived} onChange={(event) => setAmountReceived(event.target.value)} placeholder={`Enter at least ${cashInRequired}`} className="mt-2 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-2xl font-black text-emerald-950 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-4 focus:ring-emerald-100" />
+                      <input type="number" min="0" step="1" value={amountReceived} onChange={(event) => setAmountReceived(event.target.value)} placeholder={`Optional · exact ${money(cashInRequired)} if left empty`} className="mt-2 w-full rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-2xl font-black text-emerald-950 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-4 focus:ring-emerald-100" />
                     </label>
                     <div className="mt-3 flex flex-wrap gap-2">{receiveQuickAmounts.map((option, index) => <button key={`receive-${option.value}-${index}`} type="button" onClick={() => setAmountReceived(String(option.value))} className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${index === 0 ? 'border-emerald-300 bg-emerald-100 text-emerald-900' : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50'}`}>{option.label}</button>)}</div>
-                    <div className="mt-3 flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-sm"><span className="font-bold text-emerald-800">Change to return</span><span className="font-black text-emerald-800">{money(changeReturned)}</span></div>
-                    {amountReceived !== '' && receivedValue < cashInRequired && <p className="mt-2 text-xs font-bold text-rose-600">Short by {money(cashInRequired - receivedValue)}. Full collection is required.</p>}
+                    <div className="mt-3 flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-sm"><span className="font-bold text-emerald-800">Change to return (optional)</span><span className="font-black text-emerald-800">{money(changeReturned)}</span></div>
                   </div>
                 )}
 
                 {(cashOutRequired > 0) && (
                   <div className="rounded-2xl border border-rose-200 bg-white p-4">
                     <label className="block text-sm font-extrabold text-rose-800">− Amount Paid to Member <span className="font-semibold text-slate-500">(Money Goes OUT)</span>
-                      <input type="number" min="0" step="1" value={amountPaidToMember} onChange={(event) => setAmountPaidToMember(event.target.value)} placeholder={`Enter at least ${cashOutRequired}`} className="mt-2 w-full rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-2xl font-black text-rose-950 outline-none transition focus:border-rose-400 focus:bg-white focus:ring-4 focus:ring-rose-100" />
+                      <input type="number" min="0" step="1" value={amountPaidToMember} onChange={(event) => setAmountPaidToMember(event.target.value)} placeholder={`Optional · exact ${money(cashOutRequired)} if left empty`} className="mt-2 w-full rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-2xl font-black text-rose-950 outline-none transition focus:border-rose-400 focus:bg-white focus:ring-4 focus:ring-rose-100" />
                     </label>
                     <div className="mt-3 flex flex-wrap gap-2">{payQuickAmounts.map((option, index) => <button key={`pay-${option.value}-${index}`} type="button" onClick={() => setAmountPaidToMember(String(option.value))} className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition ${index === 0 ? 'border-rose-300 bg-rose-100 text-rose-900' : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-rose-300 hover:bg-rose-50'}`}>{option.label}</button>)}</div>
-                    <div className="mt-3 flex items-center justify-between rounded-xl bg-rose-50 px-3 py-2 text-sm"><span className="font-bold text-rose-800">Extra paid to member</span><span className="font-black text-rose-800">{money(extraPaidToMember)}</span></div>
-                    {amountPaidToMember !== '' && paidValue < cashOutRequired && <p className="mt-2 text-xs font-bold text-rose-600">Short by {money(cashOutRequired - paidValue)}. Full payout is required.</p>}
+                    <div className="mt-3 flex items-center justify-between rounded-xl bg-rose-50 px-3 py-2 text-sm"><span className="font-bold text-rose-800">Extra paid to member (optional)</span><span className="font-black text-rose-800">{money(extraPaidToMember)}</span></div>
                   </div>
                 )}
 
@@ -981,9 +1011,9 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
                 <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
                   <button type="button" onClick={() => setShowSettlement(false)} className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-600 hover:bg-slate-50">Cancel</button>
                   {sheetCount === 1 ? (
-                    <button type="button" onClick={completeSettlement} disabled={saving || !cashInputsValid} className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"><ShieldCheck size={17} /> {saving ? 'Saving…' : 'Confirm Payment'}</button>
+                    <button type="button" onClick={completeSettlement} disabled={saving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"><ShieldCheck size={17} /> {saving ? 'Saving…' : 'Confirm Payment'}</button>
                   ) : (
-                    <button type="button" onClick={continueToHolders} disabled={!cashInputsValid} className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">Continue to Confirmation <ChevronRight size={17} /></button>
+                    <button type="button" onClick={continueToHolders} disabled={false} className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">Continue to Confirmation <ChevronRight size={17} /></button>
                   )}
                 </div>
               </div>
@@ -1007,7 +1037,7 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
                     <div className="flex justify-between gap-3"><span className="text-slate-500">+ Money received</span><span className="font-bold text-emerald-700">{money(cashInRequired > 0 ? Math.max(0, receivedValue - changeReturned) : 0)}</span></div>
                     <div className="flex justify-between gap-3"><span className="text-slate-500">− Money paid to member</span><span className="font-bold text-rose-700">{money(cashOutRequired > 0 ? paidValue : 0)}</span></div>
                     {changeReturned > 0 && <div className="flex justify-between gap-3"><span className="text-slate-500">Change returned</span><span className="font-bold text-emerald-700">{money(changeReturned)}</span></div>}
-                    {extraPaidToMember > 0 && <div className="flex justify-between gap-3"><span className="text-slate-500">Extra paid to member</span><span className="font-bold text-rose-700">{money(extraPaidToMember)}</span></div>}
+                    {extraPaidToMember > 0 && <div className="flex justify-between gap-3"><span className="text-slate-500">Extra paid to member (optional)</span><span className="font-bold text-rose-700">{money(extraPaidToMember)}</span></div>}
                   </div>
                 </div>
                 {selectedIds.length !== sheetCount && <p className="rounded-xl bg-amber-50 px-4 py-3 text-xs font-bold text-amber-800">Select {sheetCount - 1 - selectedAdditionalMembers.length} more additional holder(s) to continue.</p>}
@@ -1019,7 +1049,7 @@ export function LastMonthSettlementPage({ admin = false }: { admin?: boolean }) 
       )}
 
       {viewRecord && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"><div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"><div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><div className="rounded-xl bg-emerald-100 p-3 text-emerald-700"><BadgeCheck size={22} /></div><div><p className="text-xs font-black uppercase tracking-wide text-emerald-700">Completed settlement</p><h3 className="text-xl font-black text-slate-900">{viewRecord.primaryMemberName}</h3><p className="text-xs text-slate-500">Member ID #{viewRecord.primaryMemberId}</p></div></div><button type="button" onClick={() => setViewRecord(null)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={19} /></button></div><div className="mt-5 space-y-2 rounded-2xl bg-slate-50 p-4 text-sm"><div className="flex justify-between gap-3"><span className="text-slate-500">Sheet holders</span><span className="text-right font-bold text-slate-800">{viewRecord.selectedMemberNames.map((name, index) => `${name} (#${viewRecord.selectedMemberIds[index]})`).join(', ')}</span></div><div className="flex justify-between"><span className="text-slate-500">Sheet count</span><span className="font-bold">{viewRecord.sheetCount}</span></div><div className="flex justify-between"><span className="text-slate-500">Calculation mode</span><span className="font-bold">{viewRecord.calculationMode === 'totalAmountPaid' ? 'Total Amount Paid' : 'Sheet Reduce Amount'}</span></div><div className="flex justify-between"><span className="text-slate-500">Customer amount due</span><span className="font-bold text-emerald-700">{money(viewRecord.customerMustPay)}</span></div><div className="flex justify-between"><span className="text-slate-500">Member gross payout</span><span className="font-bold text-rose-700">{money(viewRecord.payout)}</span></div><div className="flex justify-between"><span className="text-slate-500">+ Money actually received</span><span className="font-bold text-emerald-700">+{money(Math.max(0, viewRecord.amountReceived - (viewRecord.changeReturned || 0)))}</span></div><div className="flex justify-between"><span className="text-slate-500">− Money paid to member</span><span className="font-bold text-rose-700">−{money(viewRecord.amountPaidToMember ?? viewRecord.poolDeduction ?? viewRecord.payout)}</span></div><div className="flex justify-between"><span className="text-slate-500">Change returned</span><span className="font-bold text-emerald-700">{money(viewRecord.changeReturned || 0)}</span></div><div className="flex justify-between"><span className="text-slate-500">Extra paid to member</span><span className="font-bold text-rose-700">{money(viewRecord.extraPaidToMember || 0)}</span></div><div className="flex justify-between border-t border-slate-200 pt-2"><span className="font-extrabold text-slate-700">Pool cash deduction</span><span className="font-black text-rose-700">{money(viewRecord.poolDeduction ?? viewRecord.payout)}</span></div></div><div className="mt-5 flex gap-3"><button type="button" onClick={() => setViewRecord(null)} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600">Close</button><button type="button" onClick={() => setConfirmUndo(viewRecord)} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-3 text-sm font-bold text-white hover:bg-amber-700"><RotateCcw size={16} /> Undo Settlement</button></div></div></div>
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"><div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"><div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><div className="rounded-xl bg-emerald-100 p-3 text-emerald-700"><BadgeCheck size={22} /></div><div><p className="text-xs font-black uppercase tracking-wide text-emerald-700">Completed settlement</p><h3 className="text-xl font-black text-slate-900">{viewRecord.primaryMemberName}</h3><p className="text-xs text-slate-500">Member ID #{viewRecord.primaryMemberId}</p></div></div><button type="button" onClick={() => setViewRecord(null)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={19} /></button></div><div className="mt-5 space-y-2 rounded-2xl bg-slate-50 p-4 text-sm"><div className="flex justify-between gap-3"><span className="text-slate-500">Sheet holders</span><span className="text-right font-bold text-slate-800">{viewRecord.selectedMemberNames.map((name, index) => `${name} (#${viewRecord.selectedMemberIds[index]})`).join(', ')}</span></div><div className="flex justify-between"><span className="text-slate-500">Sheet count</span><span className="font-bold">{viewRecord.sheetCount}</span></div><div className="flex justify-between"><span className="text-slate-500">Calculation mode</span><span className="font-bold">{viewRecord.calculationMode === 'totalAmountPaid' ? 'Total Amount Paid' : 'Sheet Reduce Amount'}</span></div><div className="flex justify-between"><span className="text-slate-500">Customer amount due</span><span className="font-bold text-emerald-700">{money(viewRecord.customerMustPay)}</span></div><div className="flex justify-between"><span className="text-slate-500">Member gross payout</span><span className="font-bold text-rose-700">{money(viewRecord.payout)}</span></div><div className="flex justify-between"><span className="text-slate-500">+ Money actually received</span><span className="font-bold text-emerald-700">+{money(Math.max(0, viewRecord.amountReceived - (viewRecord.changeReturned || 0)))}</span></div><div className="flex justify-between"><span className="text-slate-500">− Money paid to member</span><span className="font-bold text-rose-700">−{money(viewRecord.amountPaidToMember ?? viewRecord.poolDeduction ?? viewRecord.payout)}</span></div><div className="flex justify-between"><span className="text-slate-500">Change returned</span><span className="font-bold text-emerald-700">{money(viewRecord.changeReturned || 0)}</span></div><div className="flex justify-between"><span className="text-slate-500">Extra paid to member (optional)</span><span className="font-bold text-rose-700">{money(viewRecord.extraPaidToMember || 0)}</span></div><div className="flex justify-between border-t border-slate-200 pt-2"><span className="font-extrabold text-slate-700">Pool cash deduction</span><span className="font-black text-rose-700">{money(viewRecord.poolDeduction ?? viewRecord.payout)}</span></div></div><div className="mt-5 flex gap-3"><button type="button" onClick={() => setViewRecord(null)} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600">Close</button><button type="button" onClick={() => setConfirmUndo(viewRecord)} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-3 text-sm font-bold text-white hover:bg-amber-700"><RotateCcw size={16} /> Undo Settlement</button></div></div></div>
       )}
 
       {confirmUndo && (

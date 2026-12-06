@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { SummaryCards } from "@/components/SummaryCards";
 import { MemberGrid } from "@/components/MemberGrid";
 import { PaymentModal } from "@/components/PaymentModal";
@@ -18,7 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { MONTHS } from "@/types";
 import { useChitFund } from "../context/ChitFundContext";
-import { Calendar, Users, TrendingUp } from "lucide-react";
+import { Calendar, Users, TrendingUp, HandCoins } from "lucide-react";
 import { RadialMemberDial } from "@/components/RadialMemberDial";
 import { MonthYearPicker } from "@/components/MonthYearPicker";
 import { toast } from "sonner";
@@ -33,6 +34,10 @@ export function DashboardPage() {
   } = useChitFund();
   const month = state.selectedMonth;
   const year = state.selectedYear;
+  const selectedPeriodNumber =
+    (year - state.settings.startYear) * 12 +
+    (month - state.settings.startMonth) + 1;
+  const isFinalMonth = selectedPeriodNumber === state.settings.durationMonths;
   const [selectedMember, setSelectedMember] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [finderMode, setFinderMode] = useState<FinderMode>("groups");
@@ -217,6 +222,16 @@ export function DashboardPage() {
               monthSelectClassName="admin-input"
               yearSelectClassName="admin-input"
             />
+
+            {isFinalMonth && (
+              <Link
+                to={`/chit/${state.currentChitId}/last-month-settlement`}
+                className="admin-button admin-press inline-flex items-center gap-2 bg-violet-600 px-5 py-3 text-white shadow-[0_10px_24px_rgba(124,58,237,0.18)] hover:bg-violet-700 no-underline"
+              >
+                <HandCoins className="h-4 w-4" />
+                36th Month · Last Month Settlement
+              </Link>
+            )}
 
             {/* Install App */}
             <a

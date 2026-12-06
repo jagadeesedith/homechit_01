@@ -84,17 +84,19 @@ export function calculateSettlementChange(amountDue: number, amountReceived: num
 export function getSettlementQuickAmounts(amountDue: number): Array<{ label: string; value: number }> {
   const amount = Math.max(0, safeInteger(amountDue));
   if (amount === 0) return [];
-  const options = [
-    { label: 'Exact Amount', value: amount },
-    { label: Math.ceil(amount / 100) * 100, value: Math.ceil(amount / 100) * 100 },
-    { label: Math.ceil(amount / 500) * 500, value: Math.ceil(amount / 500) * 500 },
-    { label: Math.ceil(amount / 1000) * 1000, value: Math.ceil(amount / 1000) * 1000 },
-  ];
-  const unique = options.filter((option, index) => options.findIndex((item) => item.value === option.value) === index);
-  return unique.map((option, index) => ({
-    label: index === 0 ? 'Exact Amount' : `₹${option.value.toLocaleString('en-IN')}`,
-    value: option.value,
-  }));
+
+  // Optional cash-tender shortcuts: round the due amount UP to the next
+  // multiple of 50, 100 and 500 respectively. These never affect validation.
+  const steps = [50, 100, 500];
+  return steps.map((step) => {
+    const value = (Math.floor(amount / step) + 1) * step;
+    return {
+      label: `₹${value.toLocaleString('en-IN')}`,
+      value,
+    };
+  }).filter((option, index, options) =>
+    options.findIndex((candidate) => candidate.value === option.value) === index,
+  );
 }
 
 

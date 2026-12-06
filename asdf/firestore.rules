@@ -1,0 +1,55 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      // Legacy flat paths (keep for backward compatibility during migration)
+      match /members/{memberId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /payments/{paymentId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /distributions/{distributionId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /settings/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // New multi-chit paths
+      match /chits/{chitId} {
+        allow read, write: if isOwner(userId);
+
+        match /members/{memberId} {
+          allow read, write: if isOwner(userId);
+        }
+
+        match /payments/{paymentId} {
+          allow read, write: if isOwner(userId);
+        }
+
+        match /distributions/{distributionId} {
+          allow read, write: if isOwner(userId);
+        }
+
+        match /settings/{docId} {
+          allow read, write: if isOwner(userId);
+        }
+      }
+    }
+  }
+}

@@ -61,7 +61,15 @@ function NavList({ close }: { close?: () => void }) {
       </Link>
 
       <div className="border-t border-white/10 pt-2">
-        {navItemConfigs.map((item) => {
+        {navItemConfigs
+          .filter((item) => {
+            if (item.path !== 'last-month-settlement') return true;
+            const periodNumber =
+              (state.selectedYear - state.settings.startYear) * 12 +
+              (state.selectedMonth - state.settings.startMonth) + 1;
+            return periodNumber === state.settings.durationMonths;
+          })
+          .map((item) => {
           const fullPath = `/chit/${chitId}/${item.path}`;
           const isActive = location.pathname === fullPath || location.pathname.startsWith(fullPath + "/");
           const Icon = item.icon;

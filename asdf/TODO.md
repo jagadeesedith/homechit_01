@@ -1,0 +1,5 @@
+- [x] Implement orphan detection + exclusion during reloadFromFirestore() with optional auto-clean
+- [x] Improve deleteMember() to delete member + all related payments/distributions using Firestore batch deletes, then await reloadFromFirestore()
+- [x] Add required Delete Member confirmation dialog in MemberListPage.tsx
+- [x] Add success toast/message and error handling (no partial updates; log console error)
+- [ ] Sanity test: delete member and verify totals/derived pages update immediately
